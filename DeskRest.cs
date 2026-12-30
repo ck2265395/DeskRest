@@ -25,7 +25,32 @@ class DeskRest:Form {
  NotifyIcon tray=new NotifyIcon();
  NumericUpDown[] inputs=new NumericUpDown[7];
  Label status;
- Button pause;
+ Button pause,mode;
+ Pet pet;
+ void ChangeMode(){
+  pet.Enabled=!pet.Enabled;pet.Save();UpdatePet();
+ }
+ [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+ [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window,out Rectangle rect);
+ [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr w,System.Text.StringBuilder name,int size);
+ static bool FullScreen(){
+  IntPtr window=GetForegroundWindow();
+  Rectangle rect;
+  if(window==IntPtr.Zero||window==GetShellWindow()||!GetWindowRect(window,out rect))return false;
+  var name=new System.Text.StringBuilder(256);
+  GetClassName(window,name,256);
+  if(name.ToString()=="WorkerW"||name.ToString()=="Progman")return false;
+  var screen=Screen.FromHandle(window).Bounds;
+  // Win32 RECT stores right and bottom in the last two fields.
+  return rect.X==screen.Left&&rect.Y==screen.Top&&rect.Width==screen.Right&&rect.Height==screen.Bottom;
+ }
+ bool fullscreen;
+ void UpdatePet(){
+  mode.Text=pet.Enabled?"隐藏小猫":"显示小猫";
+  if(pet.Enabled&&!fullscreen&&!pet.IsVisible)pet.Show();
+  if((!pet.Enabled||fullscreen)&&pet.IsVisible)pet.Hide();
+ }
  Timer timer=new Timer();
  Form popup;
  bool paused,quit;
@@ -68,21 +93,32 @@ class DeskRest:Form {
   Btn(this,"保存并重新计时",24,422,197,PreviewSave);
   Btn(this,"预览全部提醒",233,422,197,()=>ShowTips(127,true));
   Caption(this,"关闭窗口后在托盘运行，右键图标可退出。\n连续 5 分钟无键鼠操作后，返回时重新计时。",24,471,415,56,10);
+  pet=new Pet(Open,Toggle,ChangeMode,delegate{quit=true;Close();});
+  mode=Btn(this,"小猫",210,20,108,ChangeMode);
+  Shown+=delegate{UpdatePet();};
   tray.Icon=Icon=SystemIcons.Information;
   tray.DoubleClick+=delegate{Open();};
   var menu=new ContextMenuStrip();
   menu.Items.Add("打开歇一会",null,delegate{Open();});
   menu.Items.Add("暂停 / 继续",null,delegate{Toggle();});
+  menu.Items.Add("显示 / 隐藏小猫",null,delegate{ChangeMode();});
   menu.Items.Add("退出",null,delegate{quit=true;Close();});
   tray.ContextMenuStrip=menu;tray.Visible=true;
   FormClosing+=delegate(object sender,FormClosingEventArgs e){
    if(!quit && e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();}
-   else tray.Dispose();
+   else {timer.Stop();Dismiss();pet.Shutdown();tray.Dispose();}
   };
   timer.Interval=1000;timer.Tick+=delegate{
+   bool hide=pet.Enabled&&FullScreen();
+   if(hide!=fullscreen){
+    fullscreen=hide;
+    if(hide)Dismiss();
+    UpdatePet();
+   }
+   pet.cat.Sleeping=Idle()||paused;
    if(!paused){
     if(Idle()){s.Reset();Dismiss();}
-    else if(s.Tick()){
+    else if(s.Tick()&&!fullscreen){
      if(popup==null)ShowTips(s.pending,false);
      else if((int)popup.Tag!=0 && (int)popup.Tag!=s.pending){Dismiss();ShowTips(s.pending,false);}
     }
@@ -91,7 +127,7 @@ class DeskRest:Form {
   };timer.Start();RefreshStatus();
  }
  void Open(){Show();WindowState=FormWindowState.Normal;Activate();}
- void Dismiss(){if(popup!=null){var p=popup;popup=null;p.Dispose();}}
+ void Dismiss(){pet.cat.Mask=0;if(popup!=null){var p=popup;popup=null;p.Dispose();}}
  void Toggle(){paused=!paused;if(paused)Dismiss();pause.Text=paused?"继续":"暂停";RefreshStatus();}
  void PreviewSave(){
   var a=inputs.Select(n=>(int)n.Value).ToArray();
@@ -109,21 +145,28 @@ class DeskRest:Form {
   int count=Enumerable.Range(0,7).Count(i=>(mask&(1<<i))!=0);
   int h=133+count*42;
   var p=new Form{Text=preview?"提醒预览":"歇一会",Tag=preview?0:mask,Font=Font,BackColor=BackColor,TopMost=true,FormBorderStyle=FormBorderStyle.FixedToolWindow,StartPosition=FormStartPosition.Manual,ClientSize=new Size(470,h)};
-  popup=p;
+  popup=p;pet.cat.Mask=mask;
   var r=Screen.FromPoint(Cursor.Position).WorkingArea;
   p.Location=new Point(r.Right-p.Width-16,r.Bottom-p.Height-16);
+  if(pet.IsVisible){
+   var bounds=Screen.FromPoint(new Point((int)pet.Left,(int)pet.Top)).WorkingArea;
+   int x=(int)pet.Left-p.Width-8;
+   if(x<bounds.Left)x=(int)(pet.Left+pet.Width)+8;
+   p.Location=new Point(Math.Max(bounds.Left,Math.Min(x,bounds.Right-p.Width)),Math.Max(bounds.Top,Math.Min((int)(pet.Top+pet.Height)-p.Height,bounds.Bottom-p.Height)));
+  }
   Caption(p,preview?"提醒预览":"现在，歇一会",20,9,410,42,17);
   int y=56;
   for(int i=0;i<7;i++)if((mask&(1<<i))!=0){
    Caption(p,names[i],20,y,82,40,10).ForeColor=green;
    Caption(p,tips[i],103,y,360,40,10);y+=42;
   }
-  Btn(p,preview?"关闭预览":"完成",20,h-57,205,()=>{if(!preview)s.pending=s.delay=0;Dismiss();RefreshStatus();});
-  p.FormClosing+=delegate{if(!preview)s.delay=300;popup=null;};
+  Btn(p,preview?"关闭预览":"完成",20,h-57,205,()=>{if(!preview){s.pending=s.delay=0;if(pet.Enabled){pet.Affection++;pet.cat.Heart=pet.cat.Time+2;pet.Save();}}Dismiss();RefreshStatus();});
+  p.FormClosing+=delegate{pet.cat.Mask=0;if(!preview)s.delay=300;popup=null;};
   if(!preview)Btn(p,"5 分钟后提醒",239,h-57,209,()=>p.Close());
   p.Show();
  }
  [STAThread] static void Main(string[] args){
+  if(args.Length>0&&args[0]=="preview"){Cat.Preview();return;}
   if(args.Length>0&&args[0]=="test"){
    var a=new Schedule();a.Reset();
    int[] expected={1,7,57,7,1,127};
@@ -139,19 +182,18 @@ class DeskRest:Form {
   if(args.Length>0&&args[0]=="smoke"){
    Application.EnableVisualStyles();
    using(var f=new DeskRest()){
-    f.timer.Stop();
+    f.timer.Stop();f.pet.Enabled=true;f.UpdatePet();f.pet.UpdateLayout();
     f.ShowTips(127,true);f.popup.Close();
     f.s.pending=7;f.ShowTips(7,false);f.popup.Close();
     if(f.s.delay!=300 || f.popup!=null)Environment.Exit(2);
-    f.Toggle();f.Toggle();f.tray.Dispose();
+    f.Toggle();f.Toggle();f.pet.Shutdown();f.tray.Dispose();
    }
    return;
   }
   bool first;
   using(var m=new System.Threading.Mutex(true,"Local\\DeskRestOfficeTimer",out first)){
-   if(!first){MessageBox.Show("歇一会已运行，请双击托盘中的蓝色信息图标。");return;}
+   if(!first){MessageBox.Show("歇一会已运行。如需切换版本，请先右键托盘中的蓝色信息图标，选择退出，再启动新版。");return;}
    Application.EnableVisualStyles();Application.Run(new DeskRest());
   }
  }
 }
-

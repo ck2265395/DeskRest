@@ -2,10 +2,22 @@
 
 DeskRest 是一款 Windows 桌面办公休息提醒工具。它在系统托盘运行，按设定的间隔提醒你休息眼睛、调整坐姿、活动身体和喝水。同一时间到期的提醒会合并到一个窗口。
 
+## 桌面宠物版
+
+![橘子的日常和七种提醒动作](preview.png)
+
+运行 **DeskRest.Pet.exe**。如果旧版正在运行，请先右键托盘中的蓝色信息图标，选择「退出」。两个版本共用提醒间隔，只能同时运行一个。退出会重置本轮倒计时。原有的 DeskRest.exe 是旧版。
+
+- 单击橘白猫「橘子」显示爱心，拖动调整位置，双击打开设置。
+- 右键可选择三档大小、查看好感度、暂停、切换到普通模式或退出。隐藏后可从设置窗口或托盘菜单重新显示。
+- 点击「预览全部提醒」可看七种动作，每三秒切换一次。完成一组正式提醒增加一点好感度。
+- 暂停或空闲时小猫睡觉。检测到前台窗口完全覆盖屏幕时，宠物模式会隐藏小猫并延后弹窗。退出全屏后恢复，普通模式仍按原计划弹窗。
+- 宠物偏好保存在 %LOCALAPPDATA% 下的 DeskRest-pet.txt 中，包括显示状态、大小、位置和好感度。
+
 ## 快速开始
 
-1. 在 Windows 10 或 11 上使用，需安装 .NET Framework 4.x。当前提供的程序使用 64 位 Windows 上的 .NET Framework 编译器构建。
-2. [下载 DeskRest.exe](https://github.com/ck2265395/DeskRest/raw/refs/heads/main/DeskRest.exe)，或克隆仓库后打开根目录中的可执行文件。程序未进行数字签名，也可以按下文从源码编译。
+1. 在 Windows 10 或 11 上使用，需安装 .NET Framework 4.8。当前提供的程序使用 64 位 Windows 上的 .NET Framework 编译器构建。
+2. 打开项目目录中的 DeskRest.Pet.exe。程序未签名，也可按下文从源码编译。
 3. 双击运行，计时立即开始。点击「预览全部提醒」可查看所有动作，关闭预览不会重置计时。
 4. 如需调整，在各项目中输入 1～480 的整数分钟数，点击「保存并重新计时」。所有项目会从头开始计时，未处理的提醒会清除。
 
@@ -37,23 +49,23 @@ DeskRest 是一款 Windows 桌面办公休息提醒工具。它在系统托盘�
 
 ## 本地数据与限制
 
-程序仅在保存设置时写入当前用户的 `%LOCALAPPDATA%\DeskRest-minutes.txt`，每行一个分钟数，顺序与上表相同。退出后移走该文件即可恢复默认设置。
+程序保存提醒间隔时写入当前用户的 `%LOCALAPPDATA%\DeskRest-minutes.txt`，每行一个分钟数，顺序与上表相同。退出后移走该文件即可恢复默认设置。
 
 程序通过 Windows 的 `GetLastInputInfo` 查询最近一次输入时间，不记录按键内容，不上传数据。运行时无需网络或管理员权限。
 
-当前版本没有自动开机启动、全屏检测、饮水量记录或历史统计。计时使用 Windows Forms 定时器，系统繁忙或休眠可能影响实际提醒时间。
+当前版本没有自动开机启动、饮水量记录或历史统计。计时使用 Windows Forms 定时器，系统繁忙或休眠可能影响实际提醒时间。
 
 ## 从源码构建
 
-源码见 [DeskRest.cs](DeskRest.cs)，界面使用 C# 和 Windows Forms。以下命令适用于带有 .NET Framework 4.x 编译器的 64 位 Windows PowerShell 环境，无需安装第三方包。
+主窗口和计时见 [DeskRest.cs](DeskRest.cs)，WPF 宠物绘制与交互见 [Cat.cs](Cat.cs)。以下命令适用于带有 .NET Framework 4.8 编译器的 64 位 Windows PowerShell 环境，无需安装第三方包。
 
 ```powershell
 git clone https://github.com/ck2265395/DeskRest.git
 Set-Location DeskRest
-& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /codepage:65001 DeskRest.cs
+.\build.ps1
 ```
 
-重新编译前请先从托盘退出程序。编译成功后，根目录中的 `DeskRest.exe` 会更新。
+重新编译前请先从托盘退出程序。编译成功后，根目录中的 `DeskRest.Pet.exe` 会更新。
 
 ## 验证
 
@@ -61,11 +73,11 @@ Set-Location DeskRest
 
 ```powershell
 # 模拟两小时的默认提醒，检查合并和延后逻辑
-& .\DeskRest.exe test | Out-Null
+& .\DeskRest.Pet.exe test | Out-Null
 $LASTEXITCODE
 
 # 需要图形桌面，会短暂显示窗口，测试预览、延后、暂停和继续
-& .\DeskRest.exe smoke | Out-Null
+& .\DeskRest.Pet.exe smoke | Out-Null
 $LASTEXITCODE
 ```
 
