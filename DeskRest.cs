@@ -70,14 +70,36 @@ class DeskRest:Form {
   Button b=new Button{Text=t,Bounds=new Rectangle(x,y,w,38),FlatStyle=FlatStyle.Flat,BackColor=green,ForeColor=Color.White,Cursor=Cursors.Hand};
   b.FlatAppearance.BorderSize=0;b.Click+=delegate{act();};f.Controls.Add(b);return b;
  }
+ RestSession rest;
+ CheckBox focus=new CheckBox{Text="全屏休息",Bounds=new Rectangle(24,475,105,35)};
+ NumericUpDown seconds=new NumericUpDown{Bounds=new Rectangle(132,480,76,30),Minimum=20,Maximum=900,Value=60};
+ int restSeconds;
+ void BeginRest(int mask,bool preview){
+  if(rest!=null)return;
+  timer.Stop();Dismiss();pet.Hide();
+  var lines=Enumerable.Range(0,7).Where(i=>(mask&(1<<i))!=0).Select(i=>names[i]+"  ·  "+tips[i]).ToArray();
+  rest=new RestSession(preview?(int)seconds.Value:restSeconds,completed=>{
+   rest=null;
+   if(!preview){
+    s.pending=s.delay=0;
+    if(completed&&pet.Enabled){pet.Affection++;pet.Save();}
+   }
+   if(!quit){UpdatePet();RefreshStatus();timer.Start();}
+  });
+  try{rest.Start(lines,preview);}
+  catch(Exception ex){if(rest!=null)rest.End(false);MessageBox.Show(ex.Message);}
+ }
  public DeskRest(){
   Text="歇一会 · 办公提醒";Font=new Font("Microsoft YaHei UI",10);
-  ClientSize=new Size(454,536);StartPosition=FormStartPosition.CenterScreen;
+  ClientSize=new Size(454,596);StartPosition=FormStartPosition.CenterScreen;
   FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;
   BackColor=Color.FromArgb(244,249,246);
   try{
    var values=File.ReadAllLines(file).Select(int.Parse).ToArray();
-   if(values.Length==7 && values.All(x=>x>=1&&x<=480))s.minutes=values;
+   if(values.Length>=7 && values.Take(7).All(x=>x>=1&&x<=480))s.minutes=values.Take(7).ToArray();
+   if(values.Length==8 && values[7]>=20 && values[7]<=900){
+    focus.Checked=true;seconds.Value=restSeconds=values[7];
+   }
   }catch(Exception){}
   s.Reset();
   Caption(this,"歇一会",24,13,220,42,20);
@@ -92,7 +114,10 @@ class DeskRest:Form {
   }
   Btn(this,"保存并重新计时",24,422,197,PreviewSave);
   Btn(this,"预览全部提醒",233,422,197,()=>ShowTips(127,true));
-  Caption(this,"关闭窗口后在托盘运行，右键图标可退出。\n连续 5 分钟无键鼠操作后，返回时重新计时。",24,471,415,56,10);
+  Controls.Add(focus);Controls.Add(seconds);
+  Caption(this,"秒",216,474,44,36,10);
+  Btn(this,"预览全屏休息",270,474,157,()=>BeginRest(127,true));
+  Caption(this,"勾选后点击保存。连续答对两题可提前结束，Esc 紧急退出。\n关闭窗口后在托盘运行，右键图标可退出。",24,520,413,64,9);
   pet=new Pet(Open,Toggle,ChangeMode,delegate{quit=true;Close();});
   mode=Btn(this,"小猫",210,20,108,ChangeMode);
   Shown+=delegate{UpdatePet();};
@@ -106,7 +131,7 @@ class DeskRest:Form {
   tray.ContextMenuStrip=menu;tray.Visible=true;
   FormClosing+=delegate(object sender,FormClosingEventArgs e){
    if(!quit && e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();}
-   else {timer.Stop();Dismiss();pet.Shutdown();tray.Dispose();}
+   else {quit=true;timer.Stop();if(rest!=null)rest.End(false);Dismiss();pet.Shutdown();tray.Dispose();}
   };
   timer.Interval=1000;timer.Tick+=delegate{
    bool hide=pet.Enabled&&FullScreen();
@@ -118,7 +143,8 @@ class DeskRest:Form {
    pet.cat.Sleeping=Idle()||paused;
    if(!paused){
     if(Idle()){s.Reset();Dismiss();}
-    else if(s.Tick()&&!fullscreen){
+    else if(s.Tick()&&(!fullscreen||restSeconds>0)){
+     if(restSeconds>0){BeginRest(s.pending,false);return;}
      if(popup==null)ShowTips(s.pending,false);
      else if((int)popup.Tag!=0 && (int)popup.Tag!=s.pending){Dismiss();ShowTips(s.pending,false);}
     }
@@ -131,9 +157,10 @@ class DeskRest:Form {
  void Toggle(){paused=!paused;if(paused)Dismiss();pause.Text=paused?"继续":"暂停";RefreshStatus();}
  void PreviewSave(){
   var a=inputs.Select(n=>(int)n.Value).ToArray();
-  try{File.WriteAllLines(file,a.Select(x=>x.ToString()).ToArray());}
+  int duration=focus.Checked?(int)seconds.Value:0;
+  try{File.WriteAllLines(file,(duration>0?a.Concat(new[]{duration}):a).Select(x=>x.ToString()).ToArray());}
   catch(Exception ex){MessageBox.Show(ex.Message);return;}
-  Dismiss();s.minutes=a;s.Reset();RefreshStatus();
+  restSeconds=duration;Dismiss();s.minutes=a;s.Reset();RefreshStatus();
  }
  void RefreshStatus(){
   int t=s.delay>0?Math.Min(s.delay,s.left.Min()):s.left.Min();
@@ -168,7 +195,7 @@ class DeskRest:Form {
  [STAThread] static void Main(string[] args){
   if(args.Length>0&&args[0]=="preview"){Cat.Preview();return;}
   if(args.Length>0&&args[0]=="test"){
-   var a=new Schedule();a.Reset();
+   RestSession.Test();var a=new Schedule();a.Reset();
    int[] expected={1,7,57,7,1,127};
    foreach(int mask in expected){
     for(int j=1;j<1200;j++)if(a.Tick())throw new Exception();
@@ -181,6 +208,7 @@ class DeskRest:Form {
   }
   if(args.Length>0&&args[0]=="smoke"){
    Application.EnableVisualStyles();
+   new RestSession(60,ok=>{if(!ok)throw new Exception("quiz");}).Start(tips,true,true);
    using(var f=new DeskRest()){
     f.timer.Stop();f.pet.Enabled=true;f.UpdatePet();f.pet.UpdateLayout();
     f.ShowTips(127,true);f.popup.Close();
