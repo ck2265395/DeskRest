@@ -1,0 +1,157 @@
+using System;
+using System.Drawing;
+using System.Windows.Forms;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+
+class Schedule {
+ public int[] minutes={20,40,40,60,60,60,120};
+ public int[] left;
+ public int pending,delay;
+ public void Reset(){left=minutes.Select(x=>x*60).ToArray(); pending=delay=0;}
+ public bool Tick(){
+  if(delay>0) delay--;
+  for(int i=0;i<left.Length;i++){
+   if(--left[i]==0){pending|=1<<i;left[i]=minutes[i]*60;}
+  }
+  return pending!=0 && delay==0;
+ }
+}
+class DeskRest:Form {
+ static string[] names={"护眼","坐姿","手腕","喝水","久坐","肩颈","深度休息"};
+ static string[] tips={"望向 6 米外至少 20 秒，轻轻眨眼","双脚着地，靠好椅背，放松肩膀","放下鼠标，伸展手指和手腕","按需喝几口水","起身走动 3～5 分钟，活动脚踝","轻轻收下巴，缓慢绕肩","离开屏幕 5～10 分钟，缓慢呼吸，按需如厕"};
+ Schedule s=new Schedule();
+ NotifyIcon tray=new NotifyIcon();
+ NumericUpDown[] inputs=new NumericUpDown[7];
+ Label status;
+ Button pause;
+ Timer timer=new Timer();
+ Form popup;
+ bool paused,quit;
+ string file=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"DeskRest-minutes.txt");
+ Color green=Color.FromArgb(21,107,85);
+ [StructLayout(LayoutKind.Sequential)] struct Last {public uint size,time;}
+ [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref Last info);
+ static bool Idle(){
+  Last info=new Last{size=8};
+  return GetLastInputInfo(ref info) && unchecked((uint)Environment.TickCount-info.time)>=300000;
+ }
+ static Label Caption(Form f,string t,int x,int y,int w,int h,float size){
+  Label l=new Label{Text=t,Bounds=new Rectangle(x,y,w,h),Font=new Font("Microsoft YaHei UI",size),ForeColor=Color.FromArgb(28,60,55),TextAlign=ContentAlignment.MiddleLeft};
+  f.Controls.Add(l);return l;
+ }
+ Button Btn(Form f,string t,int x,int y,int w,Action act){
+  Button b=new Button{Text=t,Bounds=new Rectangle(x,y,w,38),FlatStyle=FlatStyle.Flat,BackColor=green,ForeColor=Color.White,Cursor=Cursors.Hand};
+  b.FlatAppearance.BorderSize=0;b.Click+=delegate{act();};f.Controls.Add(b);return b;
+ }
+ public DeskRest(){
+  Text="歇一会 · 办公提醒";Font=new Font("Microsoft YaHei UI",10);
+  ClientSize=new Size(454,536);StartPosition=FormStartPosition.CenterScreen;
+  FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;
+  BackColor=Color.FromArgb(244,249,246);
+  try{
+   var values=File.ReadAllLines(file).Select(int.Parse).ToArray();
+   if(values.Length==7 && values.All(x=>x>=1&&x<=480))s.minutes=values;
+  }catch(Exception){}
+  s.Reset();
+  Caption(this,"歇一会",24,13,220,42,20);
+  pause=Btn(this,"暂停",328,20,102,Toggle);
+  status=Caption(this,"",24,62,415,40,13);status.ForeColor=green;
+  Caption(this,"提醒项目                              间隔（分钟）",25,110,400,30,10);
+  for(int i=0;i<7;i++){
+   int y=148+i*38;
+   Caption(this,names[i],25,y,150,30,11);
+   var n=new NumericUpDown{Minimum=1,Maximum=480,Value=s.minutes[i],Bounds=new Rectangle(255,y,174,30)};
+   Controls.Add(n);inputs[i]=n;
+  }
+  Btn(this,"保存并重新计时",24,422,197,PreviewSave);
+  Btn(this,"预览全部提醒",233,422,197,()=>ShowTips(127,true));
+  Caption(this,"关闭窗口后在托盘运行，右键图标可退出。\n连续 5 分钟无键鼠操作后，返回时重新计时。",24,471,415,56,10);
+  tray.Icon=Icon=SystemIcons.Information;
+  tray.DoubleClick+=delegate{Open();};
+  var menu=new ContextMenuStrip();
+  menu.Items.Add("打开歇一会",null,delegate{Open();});
+  menu.Items.Add("暂停 / 继续",null,delegate{Toggle();});
+  menu.Items.Add("退出",null,delegate{quit=true;Close();});
+  tray.ContextMenuStrip=menu;tray.Visible=true;
+  FormClosing+=delegate(object sender,FormClosingEventArgs e){
+   if(!quit && e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();}
+   else tray.Dispose();
+  };
+  timer.Interval=1000;timer.Tick+=delegate{
+   if(!paused){
+    if(Idle()){s.Reset();Dismiss();}
+    else if(s.Tick()){
+     if(popup==null)ShowTips(s.pending,false);
+     else if((int)popup.Tag!=0 && (int)popup.Tag!=s.pending){Dismiss();ShowTips(s.pending,false);}
+    }
+   }
+   RefreshStatus();
+  };timer.Start();RefreshStatus();
+ }
+ void Open(){Show();WindowState=FormWindowState.Normal;Activate();}
+ void Dismiss(){if(popup!=null){var p=popup;popup=null;p.Dispose();}}
+ void Toggle(){paused=!paused;if(paused)Dismiss();pause.Text=paused?"继续":"暂停";RefreshStatus();}
+ void PreviewSave(){
+  var a=inputs.Select(n=>(int)n.Value).ToArray();
+  try{File.WriteAllLines(file,a.Select(x=>x.ToString()).ToArray());}
+  catch(Exception ex){MessageBox.Show(ex.Message);return;}
+  Dismiss();s.minutes=a;s.Reset();RefreshStatus();
+ }
+ void RefreshStatus(){
+  int t=s.delay>0?Math.Min(s.delay,s.left.Min()):s.left.Min();
+  string msg=paused?"已暂停":s.pending!=0&&s.delay==0?"有提醒待处理":"下次提醒   "+(t/60).ToString("00")+":"+(t%60).ToString("00");
+  status.Text=msg;tray.Text="歇一会 · "+msg;
+ }
+ void ShowTips(int mask,bool preview){
+  if(popup!=null){popup.Activate();return;}
+  int count=Enumerable.Range(0,7).Count(i=>(mask&(1<<i))!=0);
+  int h=133+count*42;
+  var p=new Form{Text=preview?"提醒预览":"歇一会",Tag=preview?0:mask,Font=Font,BackColor=BackColor,TopMost=true,FormBorderStyle=FormBorderStyle.FixedToolWindow,StartPosition=FormStartPosition.Manual,ClientSize=new Size(470,h)};
+  popup=p;
+  var r=Screen.FromPoint(Cursor.Position).WorkingArea;
+  p.Location=new Point(r.Right-p.Width-16,r.Bottom-p.Height-16);
+  Caption(p,preview?"提醒预览":"现在，歇一会",20,9,410,42,17);
+  int y=56;
+  for(int i=0;i<7;i++)if((mask&(1<<i))!=0){
+   Caption(p,names[i],20,y,82,40,10).ForeColor=green;
+   Caption(p,tips[i],103,y,360,40,10);y+=42;
+  }
+  Btn(p,preview?"关闭预览":"完成",20,h-57,205,()=>{if(!preview)s.pending=s.delay=0;Dismiss();RefreshStatus();});
+  p.FormClosing+=delegate{if(!preview)s.delay=300;popup=null;};
+  if(!preview)Btn(p,"5 分钟后提醒",239,h-57,209,()=>p.Close());
+  p.Show();
+ }
+ [STAThread] static void Main(string[] args){
+  if(args.Length>0&&args[0]=="test"){
+   var a=new Schedule();a.Reset();
+   int[] expected={1,7,57,7,1,127};
+   foreach(int mask in expected){
+    for(int j=1;j<1200;j++)if(a.Tick())throw new Exception();
+    if(!a.Tick()||a.pending!=mask)throw new Exception();a.pending=0;
+   }
+   a.pending=1;a.delay=300;
+   for(int j=1;j<300;j++)if(a.Tick())throw new Exception();
+   if(!a.Tick())throw new Exception();
+   return;
+  }
+  if(args.Length>0&&args[0]=="smoke"){
+   Application.EnableVisualStyles();
+   using(var f=new DeskRest()){
+    f.timer.Stop();
+    f.ShowTips(127,true);f.popup.Close();
+    f.s.pending=7;f.ShowTips(7,false);f.popup.Close();
+    if(f.s.delay!=300 || f.popup!=null)Environment.Exit(2);
+    f.Toggle();f.Toggle();f.tray.Dispose();
+   }
+   return;
+  }
+  bool first;
+  using(var m=new System.Threading.Mutex(true,"Local\\DeskRestOfficeTimer",out first)){
+   if(!first){MessageBox.Show("歇一会已运行，请双击托盘中的蓝色信息图标。");return;}
+   Application.EnableVisualStyles();Application.Run(new DeskRest());
+  }
+ }
+}
+
